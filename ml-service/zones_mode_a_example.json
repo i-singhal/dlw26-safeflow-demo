@@ -1,0 +1,11 @@
+{
+  "width": 640,
+  "height": 480,
+  "defaultCapacity": 25,
+  "zones": [
+    { "zoneId": "AZ_N", "capacity": 25, "polygon": [[0, 0], [213, 0], [213, 480], [0, 480]] },
+    { "zoneId": "AZ_C", "capacity": 25, "polygon": [[213, 0], [426, 0], [426, 480], [213, 480]] },
+    { "zoneId": "AZ_S", "capacity": 25, "polygon": [[426, 0], [640, 0], [640, 480], [426, 480]] }
+  ]
+}
+
