@@ -3,3 +3,8 @@ backend/node_modules
 frontend/node_modules
 dist
 .env
+.venv
+**/__pycache__/
+**/.pytest_cache/
+ml-service/artifacts/
+.DS_Store
