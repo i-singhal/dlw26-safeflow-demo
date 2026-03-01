@@ -71,6 +71,28 @@ python bridge/stream_cctv_mode_a.py --video /path/to/video.mp4 --zones bridge/zo
 
 Press `q` to quit the debug window.
 
+## Optional: run the full ML pipeline (YOLO + anomaly) and stream JSONL
+
+If you want to use the existing ML pipeline (heavier dependencies like `torch`/`ultralytics`), you can:
+
+1) Run inference → JSONL (zone IDs match backend via `zones_mode_a_example.json`)
+
+```bash
+cd ml-service
+python infer/infer_video.py \
+  --video /path/to/video.mp4 \
+  --zones zones_mode_a_example.json \
+  --out artifacts/infer/video.jsonl
+```
+
+2) Stream JSONL into the backend
+
+```bash
+cd ml-service
+source .venv/bin/activate
+python bridge/stream_jsonl_to_backend.py --jsonl artifacts/infer/video.jsonl --backend http://localhost:8080
+```
+
 ## Mobile demo (optional)
 
 ```bash
