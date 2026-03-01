@@ -21,6 +21,7 @@ export class WebSocketClient {
     this.ws = new WebSocket(getWsBaseUrl());
 
     this.ws.onopen = () => {
+      this._reconnectAttempts = 0;
       this.emit('connect');
       for (const msg of this.pendingMessages) {
         this.ws.send(JSON.stringify(msg));
@@ -41,10 +42,18 @@ export class WebSocketClient {
 
     this.ws.onclose = () => {
       this.emit('disconnect');
+      // Fix #10: reconnect with exponential backoff so the staff
+      // dashboard survives a backend restart during the demo
+      if (!this._destroyed) {
+        const delay = Math.min(1000 * Math.pow(2, this._reconnectAttempts || 0), 15000);
+        this._reconnectAttempts = (this._reconnectAttempts || 0) + 1;
+        setTimeout(() => { if (!this._destroyed) this.connect(); }, delay);
+      }
     };
   }
 
   disconnect() {
+    this._destroyed = true;
     if (this.ws) {
       this.ws.close();
       this.ws = null;

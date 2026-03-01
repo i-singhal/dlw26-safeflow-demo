@@ -68,11 +68,20 @@ export function SafeFlowProvider({ children }: { children: React.ReactNode }) {
   const [activityLog, setActivityLog] = useState<string[]>([]);
 
   const [emergencyMode, setEmergencyMode] = useState(false);
+  // keep ref in sync
   const [emergencyRoute, setEmergencyRoute] = useState<RoutePlan | null>(null);
   const [emergencyZoneId, setEmergencyZoneId] = useState<string | null>(null);
 
   const [fallPromptVisible, setFallPromptVisible] = useState(false);
   const [fallPromptSecondsLeft, setFallPromptSecondsLeft] = useState(0);
+
+  // Fix #6: track current node so emergency route starts from user's real location
+  const currentNodeIdRef = useRef<string>(DEFAULT_START_NODE);
+
+  // Fix #7: mirror state flags as refs so accelerometer subscription
+  // is registered once and never torn down mid-fall detection
+  const emergencyModeRef = useRef(false);
+  const fallPromptVisibleRef = useRef(false);
 
   const pushLog = useCallback((line: string) => {
     setActivityLog((prev) => [`${new Date().toLocaleTimeString()} ${line}`, ...prev].slice(0, 100));
@@ -100,7 +109,8 @@ export function SafeFlowProvider({ children }: { children: React.ReactNode }) {
   const triggerEmergencyMode = useCallback(
     async (source: EmergencySource) => {
       const zoneId = getMostRiskyZoneId(lastRiskMap);
-      setEmergencyMode(true);
+      emergencyModeRef.current = true;
+    setEmergencyMode(true);
       setEmergencyZoneId(zoneId);
 
       const signalType: SafetySignalType =
@@ -152,7 +162,7 @@ export function SafeFlowProvider({ children }: { children: React.ReactNode }) {
       try {
         const route = await requestRoute({
           userId: DEFAULT_USER_ID,
-          fromNodeId: DEFAULT_START_NODE,
+          fromNodeId: currentNodeIdRef.current,
           toNodeId: DEFAULT_EXIT_NODE,
         });
         setEmergencyRoute(route);
@@ -167,6 +177,7 @@ export function SafeFlowProvider({ children }: { children: React.ReactNode }) {
 
   const triggerFallPrompt = useCallback(async () => {
     if (fallPromptVisible || emergencyMode) return;
+    fallPromptVisibleRef.current = true;
     setFallPromptVisible(true);
     setFallPromptSecondsLeft(FALL_PROMPT_TIMEOUT_SEC);
     pushLog("[fall] possible fall detected");
@@ -178,12 +189,14 @@ export function SafeFlowProvider({ children }: { children: React.ReactNode }) {
   }, [emergencyMode, fallPromptVisible, pushLog]);
 
   const resolveFallAsSafe = useCallback(() => {
+    fallPromptVisibleRef.current = false;
     setFallPromptVisible(false);
     setFallPromptSecondsLeft(0);
     pushLog("[fall] user marked as safe");
   }, [pushLog]);
 
   const requestHelpFromFallPrompt = useCallback(async () => {
+    fallPromptVisibleRef.current = false;
     setFallPromptVisible(false);
     setFallPromptSecondsLeft(0);
     pushLog("[fall] user requested help");
@@ -220,6 +233,16 @@ export function SafeFlowProvider({ children }: { children: React.ReactNode }) {
       if (event.type !== "risk_update") return;
       setLastRiskMap(event.payload);
       pushLog(`[risk] update: ${event.payload.routingZones?.length || 0} routing zones`);
+    });
+
+    // Fix #6: update currentNodeIdRef when a route_update arrives so
+    // emergency routes start from the user's real (last known) position
+    ws.on("route_update", (event) => {
+      if (event.type !== "route_update") return;
+      if (event.payload.userId === DEFAULT_USER_ID && event.payload.pathNodeIds?.length) {
+        // The first node in the path is where the user currently is
+        currentNodeIdRef.current = event.payload.pathNodeIds[0];
+      }
     });
 
     ws.on("incident", (event) => {
@@ -284,7 +307,7 @@ export function SafeFlowProvider({ children }: { children: React.ReactNode }) {
 
       Accelerometer.setUpdateInterval(150);
       sensorSubRef.current = Accelerometer.addListener(({ x, y, z }) => {
-        if (fallPromptVisible || emergencyMode) return;
+        if (fallPromptVisibleRef.current || emergencyModeRef.current) return;
 
         const now = Date.now();
         const magnitude = Math.sqrt(x * x + y * y + z * z);
@@ -343,7 +366,10 @@ export function SafeFlowProvider({ children }: { children: React.ReactNode }) {
       sensorSubRef.current?.remove();
       sensorSubRef.current = null;
     };
-  }, [emergencyMode, fallPromptVisible, pushLog, triggerFallPrompt]);
+  // Fix #7: empty stable deps — sensor subscription is registered once
+  // State flags are read via refs (emergencyModeRef, fallPromptVisibleRef)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!fallPromptVisible) return;

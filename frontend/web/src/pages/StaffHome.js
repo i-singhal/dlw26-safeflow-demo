@@ -158,6 +158,7 @@ function extractPathsFromRecord(record) {
 
 export default function StaffHome() {
   const [assistRequests, setAssistRequests] = useState([]);
+  const [staffAdvisories, setStaffAdvisories] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [poiStatus, setPoiStatus] = useState('Loading police, fire and hospital markers...');
   const [adminStatus, setAdminStatus] = useState('Loading planning area boundaries...');
@@ -180,6 +181,18 @@ export default function StaffHome() {
 
     ws.on('assist_request', (event) => {
       setAssistRequests((prev) => [...prev, event.payload]);
+    });
+
+    // Fix #5: pre-stampede advisory from PolicyEngine
+    ws.on('staff_advisory', (event) => {
+      const advisory = event.payload;
+      if (advisory.action === 'PREPARE_DIVERT' || advisory.action === 'DISPERSE') {
+        setStaffAdvisories((prev) => {
+          // deduplicate by zoneId — keep latest
+          const filtered = prev.filter((a) => a.zoneId !== advisory.zoneId);
+          return [advisory, ...filtered].slice(0, 20);
+        });
+      }
     });
 
     ws.connect();
@@ -217,7 +230,7 @@ export default function StaffHome() {
 
     const toLatLng = (record) => {
       const lat = Number(record.LATITUDE || record.Latitude || record.lat);
-      const lng = Number(record.LONGITUDE || record.Longitude || record.lng || record.LONGTITUDE);
+      const lng = Number(record.LONGITUDE || record.Longitude || record.lng || record.LONGITUDE);
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
         return null;
       }
@@ -396,6 +409,34 @@ export default function StaffHome() {
             )
           </p>
         </section>
+
+        {staffAdvisories.length > 0 && (
+          <div className="advisory-list">
+            <h2 className="panel-title advisory-title">⚠️ Pre-Stampede Alerts</h2>
+            {staffAdvisories.map((adv) => (
+              <div key={adv.zoneId} className={`advisory-card advisory-${adv.action === 'DISPERSE' ? 'critical' : 'warning'}`}>
+                <div className="advisory-head">
+                  <span className="advisory-zone">Zone {adv.zoneId}</span>
+                  <span className={`severity-badge ${adv.action === 'DISPERSE' ? 'severity-critical' : 'severity-warning'}`}>
+                    {adv.action === 'DISPERSE' ? 'DISPERSE NOW' : 'PREPARE TO DIVERT'}
+                  </span>
+                </div>
+                <p className="advisory-message">{adv.messageLong || adv.messageShort}</p>
+                {adv.rationale && (
+                  <p className="advisory-rationale">
+                    Risk: {Math.round(adv.rationale.riskEma * 100)}% · Rising at {adv.rationale.slopePerSec.toFixed(3)}/s
+                  </p>
+                )}
+                {adv.directives?.notifyRoles && (
+                  <p className="advisory-roles">Notify: {adv.directives.notifyRoles.join(', ')}</p>
+                )}
+                <button className="btn btn-dismiss" onClick={() =>
+                  setStaffAdvisories((prev) => prev.filter((a) => a.zoneId !== adv.zoneId))
+                }>Dismiss</button>
+              </div>
+            ))}
+          </div>
+        )}
 
         {isLoading ? (
           <div className="empty-state">Loading...</div>

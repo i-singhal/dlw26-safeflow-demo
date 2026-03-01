@@ -49,12 +49,20 @@ export class DecisionOrchestrator {
           ? "risk_reroute"
           : "destination_changed";
 
-    const newRoute = this.computeRoute({
-      fromNodeId: user.currentNodeId,
-      toNodeId: target,
-      userId: user.userId,
-      reason,
-    });
+    // Fix #8: catch A* "no route found" errors so one blocked user
+    // doesn't crash the entire reroute loop for all users
+    let newRoute: RoutePlan;
+    try {
+      newRoute = this.computeRoute({
+        fromNodeId: user.currentNodeId,
+        toNodeId: target,
+        userId: user.userId,
+        reason,
+      });
+    } catch (error) {
+      console.warn(`[DecisionOrchestrator] No route found for user ${user.userId} → ${target}:`, error);
+      return;
+    }
 
     user.activeRoute = newRoute;
     user.lastRerouteAt = Date.now();

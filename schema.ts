@@ -312,6 +312,28 @@ export type WsServerEvent =
   | { type: "route_update"; payload: RoutePlan }
   | { type: "assist_request"; payload: AssistRequest }
   | { type: "user_update"; payload: UserState }
+  | { type: "guidance"; payload: { message: string; reason: string } }
+  | {
+      // Fix #5: pre-stampede / rising-risk advisory from PolicyEngine
+      type: "staff_advisory";
+      payload: {
+        ts: EpochMs;
+        zoneId: ID;
+        severity: Severity;
+        trend: string;
+        action: string;
+        routingMode: string;
+        messageShort: string;
+        messageLong?: string;
+        suggestedReroute: boolean;
+        directives?: {
+          openExits?: ID[];
+          closeEntries?: ID[];
+          notifyRoles?: string[];
+        };
+        rationale?: { riskEma: number; slopePerSec: number };
+      };
+    }
   | {
       type: "system_status";
       payload: { ts: EpochMs; mlMode: "fake" | "real"; fps?: number; note?: string };

@@ -8,8 +8,20 @@
     "skipLibCheck": true,
     "baseUrl": ".",
     "paths": {
-      "@schema": ["../schema"]
-    }
+      "@schema": [
+        "../schema"
+      ]
+    },
+    "typeRoots": [
+      "./node_modules/@types"
+    ]
   },
-  "include": ["src", "core"]
+  "include": [
+    "src",
+    "core",
+    "decision",
+    "events",
+    "user",
+    "../schema.ts"
+  ]
 }

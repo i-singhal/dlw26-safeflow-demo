@@ -199,3 +199,82 @@
     flex-direction: column;
   }
 }
+
+/* ── Pre-Stampede Advisory Cards (Fix #5) ─────────────────────── */
+.advisory-list {
+  background: #fff8f0;
+  border: 1.5px solid #f59e0b;
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.advisory-title {
+  color: #92400e;
+  margin-bottom: 10px;
+}
+
+.advisory-card {
+  background: #ffffff;
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  border-left: 5px solid #f59e0b;
+}
+
+.advisory-critical {
+  border-left-color: #dc2626;
+  background: #fff5f5;
+}
+
+.advisory-warning {
+  border-left-color: #f59e0b;
+}
+
+.advisory-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.advisory-zone {
+  font-weight: 700;
+  font-size: 14px;
+  color: #1e293b;
+}
+
+.advisory-message {
+  font-size: 13px;
+  color: #374151;
+  margin: 4px 0;
+  line-height: 1.5;
+}
+
+.advisory-rationale {
+  font-size: 12px;
+  color: #6b7280;
+  margin: 2px 0;
+}
+
+.advisory-roles {
+  font-size: 12px;
+  font-weight: 600;
+  color: #92400e;
+  margin: 2px 0;
+}
+
+.btn-dismiss {
+  margin-top: 8px;
+  background: transparent;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: #6b7280;
+  cursor: pointer;
+}
+
+.btn-dismiss:hover {
+  background: #f3f4f6;
+}

@@ -1,5 +1,4 @@
-let riskInputMode: "ml" | "manual" = "manual";
-
+// Fix #4: imports must precede variable declarations
 import express from "express";
 import cors from "cors";
 import http from "http";
@@ -10,6 +9,7 @@ import { RiskEngine } from "../core/riskEngine";
 import { IncidentEngine } from "../core/incidentEngine";
 import { RoutingEngine } from "../core/routingEngine";
 import { expandToRoutingZones } from "../core/zoneMapper";
+import { PolicyEngine } from "../core/policyEngine";
 
 import { RouteEvaluator } from "../decision/RouteEvaluator";
 import { AutoReroutePolicy } from "../decision/AutoReroutePolicy";
@@ -39,6 +39,9 @@ app.use(express.json({ limit: "2mb" }));
 
 let globalMode: "normal" | "alert" | "evacuation" = "normal";
 
+// Fix #4: riskInputMode declared after imports
+let riskInputMode: "ml" | "manual" = "manual";
+
 /* =====================================================
    Core Engines
 ===================================================== */
@@ -46,13 +49,15 @@ let globalMode: "normal" | "alert" | "evacuation" = "normal";
 const riskEngine = new RiskEngine();
 const incidentEngine = new IncidentEngine();
 const routingEngine = new RoutingEngine(mapData);
+const policyEngine = new PolicyEngine();
 
 /* =====================================================
    ML Frame Ingestion Hook
 ===================================================== */
 
-function onMLFrame(frame: any) {
-
+// Fix #1: onMLFrame now correctly gated by riskInputMode
+// AND the /perception endpoint calls this instead of ingestFrame directly
+function onMLFrame(frame: PerceptionFrameResult) {
   if (riskInputMode === "ml") {
     riskEngine.ingestFrame(frame);
   }
@@ -96,7 +101,9 @@ function broadcast(event: unknown) {
   }
 }
 
-const publisher = new WebSocketPublisher(wss);
+// Fix #3: userSocketMap populated during WS message handling below
+const userSocketMap = new Map<string, WebSocket>();
+const publisher = new WebSocketPublisher(wss, userSocketMap);
 
 const computeRoute = (input: {
   fromNodeId: string;
@@ -182,9 +189,10 @@ app.get("/health", (_, res) => {
   res.json({ status: "ok" });
 });
 
+// Fix #1: route through onMLFrame so riskInputMode guard is respected
 app.post("/perception", (req, res) => {
   const frame = req.body as PerceptionFrameResult;
-  riskEngine.ingestFrame(frame);
+  onMLFrame(frame);
   res.json({ ok: true });
 });
 
@@ -238,7 +246,8 @@ app.post("/mode", (req, res) => {
   res.json({ ok: true });
 });
 
-// Mock risk injection
+// Fix #2: mock-risk now also writes into analysisSnapshots via ingestFrame
+// so that buildRiskMap() picks up the change and broadcasts it correctly.
 app.post("/mock-risk", (req, res) => {
 
   if (riskInputMode !== "manual") {
@@ -248,7 +257,19 @@ app.post("/mock-risk", (req, res) => {
   }
 
   const { zoneId, risk } = req.body;
+
+  // Update routing engine directly (fast path for A* cost)
   riskEngine.setZoneRisk(zoneId, risk);
+
+  // Also synthesize a perception frame so buildRiskMap() / analysisSnapshots
+  // stay in sync with what the dashboard displays.
+  // zoneId here may be a routing zone; we inject it as-is — the dashboard
+  // reads both analysisZones and falls back to routingZoneRiskEma.
+  riskEngine.ingestFrame({
+    ts: Date.now(),
+    frameId: `mock_${Date.now()}`,
+    zones: [{ zoneId, density: risk, anomaly: risk * 0.5, conf: 1 }],
+  });
 
   res.json({ ok: true });
 });
@@ -338,7 +359,8 @@ function buildRiskMap(): RiskMap {
 
   const analysisZones: AnalysisZoneRisk[] = mapData.analysisZones.map((zone) => {
     const snapshot = snapshots[zone.id];
-    const risk = snapshot?.riskEma ?? 0;
+    // Fix #2: fall back to routingZoneRiskEma when no ML snapshot exists (manual mode)
+    const risk = snapshot?.riskEma ?? riskEngine.getZoneRisk(zone.id);
     return {
       analysisZoneId: zone.id,
       risk,
@@ -393,13 +415,25 @@ wss.on("connection", (ws) => {
 
     if (!msg?.type) return;
 
+    // Track userId → socket mapping for targeted delivery (Fix #3)
+    if (msg.type === "user_presence") {
+      const payload = (msg as any).payload || {};
+      const userId = String(payload.userId || "");
+      if (userId) userSocketMap.set(userId, ws);
+    }
+
     if (msg.type === "route_request") {
       const payload = (msg as any).payload || {};
+      const userId = String(payload.userId || "U_DEMO_1");
+
+      // Register socket for this userId
+      userSocketMap.set(userId, ws);
+
       try {
         const route = computeRoute({
           fromNodeId: String(payload.fromNodeId || "N1"),
           toNodeId: String(payload.toNodeId || "EXIT_N"),
-          userId: String(payload.userId || "U_DEMO_1"),
+          userId,
           reason: "manual_request",
         });
         ws.send(JSON.stringify({ type: "route_update", payload: route } satisfies WsServerEvent));
@@ -435,6 +469,10 @@ wss.on("connection", (ws) => {
   });
 
   ws.on("close", () => {
+    // Clean up userId → socket entries for this connection
+    for (const [uid, sock] of userSocketMap.entries()) {
+      if (sock === ws) userSocketMap.delete(uid);
+    }
     console.log("WebSocket client disconnected");
   });
 });
@@ -444,7 +482,30 @@ wss.on("connection", (ws) => {
 ===================================================== */
 
 riskEngine.on("riskUpdated", () => {
-  broadcast({ type: "risk_update", payload: buildRiskMap() } satisfies WsServerEvent);
+  const riskMap = buildRiskMap();
+  broadcast({ type: "risk_update", payload: riskMap } satisfies WsServerEvent);
+
+  // Fix #5: Run PolicyEngine to detect rising-risk / pre-stampede conditions
+  // and send targeted staff advisories BEFORE a stampede actually occurs.
+  const snapshots = riskEngine.getAnalysisSnapshots();
+  for (const snapshot of Object.values(snapshots)) {
+    const advisory = policyEngine.generate({
+      zoneId: snapshot.analysisZoneId,
+      ts: snapshot.ts,
+      riskRaw: snapshot.riskRaw,
+      riskEma: snapshot.riskEma,
+      trend: snapshot.trend,
+      slopePerSec: snapshot.slopePerSec,
+      severity: snapshot.severity,
+      changed: true,
+    });
+
+    // Broadcast pre-emptive alert when crowd pressure is building fast
+    if (advisory.action === "PREPARE_DIVERT" || advisory.action === "DISPERSE") {
+      broadcast({ type: "staff_advisory", payload: advisory } satisfies WsServerEvent);
+    }
+  }
+
   users.forEach((user) => orchestrator.evaluateUser(user));
 });
 
